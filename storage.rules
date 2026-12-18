@@ -1,0 +1,33 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedAssignmentFile() {
+      return request.resource.size <= 10 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          || request.resource.contentType.matches('image/.*')
+        );
+    }
+
+    // Student assignment submissions: students can upload only to their own folder
+    match /submissions/{assignmentId}/{studentId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.auth.uid == studentId
+        && isAllowedAssignmentFile();
+    }
+
+    // Teacher assignment reference materials
+    match /assignments/{teacherId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.auth.uid == teacherId
+        && isAllowedAssignmentFile();
+    }
+  }
+}

@@ -1,0 +1,72 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isTeacher() {
+      return isSignedIn() && userDoc().role == 'teacher';
+    }
+
+    function isStudent() {
+      return isSignedIn() && userDoc().role == 'student';
+    }
+
+    // User profiles
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isTeacher());
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && request.resource.data.role in ['student', 'teacher'];
+      allow update: if isSignedIn() && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    // Assignments created by teachers
+    match /assignments/{assignmentId} {
+      allow read: if isSignedIn();
+      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
+    }
+
+    // Student submissions (marks and feedback locked against student modification)
+    match /submissions/{submissionId} {
+      allow read: if isSignedIn() && (
+        isTeacher() || resource.data.studentId == request.auth.uid
+      );
+
+      allow create: if isStudent()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.marks == null
+        && request.resource.data.feedback == ''
+        && request.resource.data.isPublished == false;
+
+      // Students can only update their file/notes before grading; they cannot alter marks, feedback, or publication
+      allow update: if (
+        isTeacher()
+      ) || (
+        isStudent()
+        && resource.data.studentId == request.auth.uid
+        && resource.data.isPublished == false
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.marks == resource.data.marks
+        && request.resource.data.feedback == resource.data.feedback
+        && request.resource.data.isPublished == resource.data.isPublished
+      );
+
+      allow delete: if false;
+    }
+
+    // Notifications scoped to recipient
+    match /notifications/{notificationId} {
+      allow read, update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn();
+      allow delete: if false;
+    }
+  }
+}
